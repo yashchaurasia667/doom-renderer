@@ -41,7 +41,7 @@ typedef struct v2i_s {
   i32 x, y;
 } v2i;
 typedef struct ray_s {
-  v2 direction;
+  v2 pos;
   f32 angle;
 } ray;
 
@@ -172,44 +172,60 @@ void drawLevelTopDown() {
 
 void castRays() {
   ray r = (ray){state.player.pos, state.player.angle};
-  v2 offset = (v2){0, 0};
+  v2 offset = (v2){0.f, 0.f};
   u32 dof = MAP_WIDTH;
 
   SDL_SetRenderDrawColor(state.renderer, 255, 255, 0, 255);
   for (u32 i = 0; i < 1; i++) {
+    offset = (v2){0.f, 0.f};
+    r.pos = state.player.pos;
     u32 d = 0;
+
+    if (r.angle < PI)
+      offset.y = floorf(r.pos.y) + 1 - r.pos.y;
+    else if (r.angle > PI)
+      offset.y = floorf(r.pos.y) - r.pos.y;
+    offset.x = offset.y / tanf(r.angle);
+
+    // r.pos.x += offset.x;
+    // r.pos.y += offset.y;
 
     while (d < dof) {
       // debug
-      // printf("x: %f\n", r.direction.x);
-      // printf("y: %f\n", r.direction.y);
-      // printf("angle: %f\n", r.angle);
+      // printf("x: %f\n", r.pos.x);
+      // printf("y: %f\n", r.pos.y);
 
-      // out of bounds check
-      if (r.direction.x < 0 || r.direction.x >= MAP_WIDTH ||
-          r.direction.y < 0 || r.direction.y >= MAP_HEIGHT)
+      r.pos.x += offset.x;
+      r.pos.y += offset.y;
+
+      // check out of bounds
+      if (r.pos.x < 0 || r.pos.x >= MAP_WIDTH || r.pos.y < 0 ||
+          r.pos.y >= MAP_HEIGHT)
         break;
 
-      // check for collision
-      if (map[(u32)r.direction.y][(u32)r.direction.x] != 0) {
+      // check collision
+      // printf("collision check\n");
+      // printf("x: %f\n", r.pos.x);
+      // printf("y: %f\n", r.pos.y);
+
+      if ((r.angle < PI && map[(u32)r.pos.y][(u32)r.pos.x] != 0) ||
+          (r.angle > PI && map[(u32)r.pos.y - 1][(u32)r.pos.x])) {
         break;
       }
 
-      r.direction.x += offset.x;
-      r.direction.y += offset.y;
-
-      if (r.angle < PI) // looking down
-        offset.y = floorf(r.direction.y) - r.direction.y + 1;
-      else if (r.angle >= PI) // looking up
-        offset.y = floorf(r.direction.y) - r.direction.y - 1;
+      // ray march
+      if (r.angle < PI)
+        offset.y = 1;
+      else if (r.angle > PI)
+        offset.y = -1;
       offset.x = offset.y / tanf(r.angle);
+
       d++;
     }
 
     SDL_RenderLine(state.renderer, section_width * state.player.pos.x,
-                   section_height * state.player.pos.y,
-                   section_width * r.direction.x,
-                   section_height * r.direction.y);
+                   section_height * state.player.pos.y, section_width * r.pos.x,
+                   section_height * r.pos.y);
   }
 }
 
