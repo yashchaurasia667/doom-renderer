@@ -179,14 +179,29 @@ void castRays() {
   for (u32 i = 0; i < 1; i++) {
     u32 d = 0;
 
-    while (d <= dof) {
+    while (d < dof) {
+      // debug
+      // printf("x: %f\n", r.direction.x);
+      // printf("y: %f\n", r.direction.y);
+      // printf("angle: %f\n", r.angle);
+
+      // out of bounds check
+      if (r.direction.x < 0 || r.direction.x >= MAP_WIDTH ||
+          r.direction.y < 0 || r.direction.y >= MAP_HEIGHT)
+        break;
+
+      // check for collision
+      if (map[(u32)r.direction.y][(u32)r.direction.x] != 0) {
+        break;
+      }
+
       r.direction.x += offset.x;
       r.direction.y += offset.y;
 
       if (r.angle < PI) // looking down
-        offset.y = ceilf(r.direction.y) - r.direction.y;
+        offset.y = floorf(r.direction.y) - r.direction.y + 1;
       else if (r.angle >= PI) // looking up
-        offset.y = floorf(r.direction.y) - r.direction.y;
+        offset.y = floorf(r.direction.y) - r.direction.y - 1;
       offset.x = offset.y / tanf(r.angle);
       d++;
     }
