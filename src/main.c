@@ -25,6 +25,8 @@
 #define YELLOW 0xFF00FFFF
 
 #define degrees(x) ((x) * 180.f / PI)
+#define distance(x1, y1, x2, y2)                                               \
+  (sqrtf(((x2) - (x1)) * ((x2) - (x1)) + ((y2) - (y1)) * ((y2) - (y1))))
 
 typedef uint32_t u32;
 typedef uint16_t u16;
@@ -41,7 +43,7 @@ typedef struct v2i_s {
   i32 x, y;
 } v2i;
 typedef struct ray_s {
-  v2 pos;
+  v2 pos, offset;
   f32 angle;
 } ray;
 
@@ -71,11 +73,11 @@ static u8 player_size = 20;
 static u8 map [MAP_WIDTH][MAP_HEIGHT] = {
   {1, 1, 1, 1, 1, 1, 1, 1},
   {1, 0, 3, 0, 0, 0, 0, 1},
-  {1, 0, 3, 0, 2, 2, 0, 1},
-  {1, 0, 0, 0, 0, 2, 2, 1},
-  {1, 0, 0, 0, 0, 0, 0, 1},
-  {1, 0, 0, 0, 0, 0, 0, 1},
-  {1, 0, 0, 0, 0, 0, 0, 1},
+  {1, 1, 1, 1, 1, 1, 0, 1},
+  {1, 1, 2, 2, 2, 1, 0, 1},
+  {1, 1, 2, 0, 2, 1, 0, 1},
+  {1, 1, 2, 2, 2, 1, 0, 1},
+  {1, 1, 1, 1, 1, 1, 0, 1},
   {1, 1, 1, 1, 1, 1, 1, 1},
 };
 // clang-format on
@@ -171,61 +173,112 @@ void drawLevelTopDown() {
 }
 
 void castRays() {
-  ray r = (ray){state.player.pos, state.player.angle};
-  v2 offset = (v2){0.f, 0.f};
+  ray rx, ry;
   u32 dof = MAP_WIDTH;
 
   SDL_SetRenderDrawColor(state.renderer, 255, 255, 0, 255);
   for (u32 i = 0; i < 1; i++) {
-    offset = (v2){0.f, 0.f};
-    r.pos = state.player.pos;
+    ry = (ray){state.player.pos, (v2){0.f, 0.f}, state.player.angle};
+    rx = (ray){state.player.pos, (v2){0.f, 0.f}, state.player.angle};
     u32 d = 0;
 
-    if (r.angle < PI)
-      offset.y = floorf(r.pos.y) + 1 - r.pos.y;
-    else if (r.angle > PI)
-      offset.y = floorf(r.pos.y) - r.pos.y;
-    offset.x = offset.y / tanf(r.angle);
+    // horizontal
+    {
+      if (ry.angle < PI)
+        ry.offset.y = floorf(ry.pos.y) + 1 - ry.pos.y;
+      else if (ry.angle > PI)
+        ry.offset.y = floorf(ry.pos.y) - ry.pos.y;
+      ry.offset.x = ry.offset.y / tanf(ry.angle);
+    }
+    // vertical
+    {
+      if (rx.angle > PI / 2.f && rx.angle <= 3.f * PI / 2.f)
+        rx.offset.x = floorf(rx.pos.x) - rx.pos.x;
+      else
+        rx.offset.x = floorf(rx.pos.x) + 1 - rx.pos.x;
+      rx.offset.y = rx.offset.x * tanf(rx.angle);
 
-    // r.pos.x += offset.x;
-    // r.pos.y += offset.y;
+      // rx.pos.x += rx.offset.x;
+      // rx.pos.y += rx.offset.y;
+    }
 
+    // horizontal
     while (d < dof) {
       // debug
-      // printf("x: %f\n", r.pos.x);
-      // printf("y: %f\n", r.pos.y);
+      // printf("x: %f\n", ry.pos.x);
+      // printf("y: %f\n", ry.pos.y);
 
-      r.pos.x += offset.x;
-      r.pos.y += offset.y;
+      ry.pos.x += ry.offset.x;
+      ry.pos.y += ry.offset.y;
 
       // check out of bounds
-      if (r.pos.x < 0 || r.pos.x >= MAP_WIDTH || r.pos.y < 0 ||
-          r.pos.y >= MAP_HEIGHT)
+      if (ry.pos.x < 0 || ry.pos.x >= MAP_WIDTH || ry.pos.y < 0 ||
+          ry.pos.y >= MAP_HEIGHT)
         break;
 
       // check collision
       // printf("collision check\n");
-      // printf("x: %f\n", r.pos.x);
-      // printf("y: %f\n", r.pos.y);
+      // printf("x: %f\n", ry.pos.x);
+      // printf("y: %f\n", ry.pos.y);
 
-      if ((r.angle < PI && map[(u32)r.pos.y][(u32)r.pos.x] != 0) ||
-          (r.angle > PI && map[(u32)r.pos.y - 1][(u32)r.pos.x])) {
+      // horizontal line collisions
+      if ((ry.angle < PI && map[(u32)ry.pos.y][(u32)ry.pos.x] != 0) ||
+          (ry.angle > PI && map[(u32)ry.pos.y - 1][(u32)ry.pos.x])) {
         break;
       }
 
       // ray march
-      if (r.angle < PI)
-        offset.y = 1;
-      else if (r.angle > PI)
-        offset.y = -1;
-      offset.x = offset.y / tanf(r.angle);
+      if (ry.angle < PI)
+        ry.offset.y = 1;
+      else if (ry.angle > PI)
+        ry.offset.y = -1;
+      ry.offset.x = ry.offset.y / tanf(ry.angle);
+      d++;
+    }
+
+    d = 0;
+    while (d < dof) {
+      // vertical
+      rx.pos.x += rx.offset.x;
+      rx.pos.y += rx.offset.y;
+
+      if (rx.pos.x < 0 || rx.pos.x >= MAP_WIDTH || rx.pos.y < 0 ||
+          rx.pos.y >= MAP_HEIGHT)
+        break;
+
+      // check collision here
+      if (rx.angle > PI / 2.f && rx.angle <= 3 * PI / 2 &&
+          map[(u32)rx.pos.y][(u32)rx.pos.x - 1] != 0) {
+        break;
+      } else if ((rx.angle <= PI / 2.F || rx.angle > 3 * PI / 2) &&
+                 map[(u32)rx.pos.y][(u32)rx.pos.x] != 0) {
+        break;
+      }
+
+      // ray march
+      if (rx.angle > PI / 2.f && rx.angle <= 3.f * PI / 2.f)
+        rx.offset.x = -1;
+      else
+        rx.offset.x = 1;
+      rx.offset.y = rx.offset.x * tanf(rx.angle);
 
       d++;
     }
 
-    SDL_RenderLine(state.renderer, section_width * state.player.pos.x,
-                   section_height * state.player.pos.y, section_width * r.pos.x,
-                   section_height * r.pos.y);
+    f32 d1 = fabsf(
+        distance(rx.pos.x, rx.pos.y, state.player.pos.x, state.player.pos.y));
+    f32 d2 = fabsf(
+        distance(ry.pos.x, ry.pos.y, state.player.pos.x, state.player.pos.y));
+
+    if (d1 < d2) {
+      SDL_RenderLine(state.renderer, section_width * state.player.pos.x,
+                     section_height * state.player.pos.y,
+                     section_width * rx.pos.x, section_height * rx.pos.y);
+    } else {
+      SDL_RenderLine(state.renderer, section_width * state.player.pos.x,
+                     section_height * state.player.pos.y,
+                     section_width * ry.pos.x, section_height * ry.pos.y);
+    }
   }
 }
 
@@ -306,7 +359,7 @@ int init() {
 
   state.player.angle = 0.f;
   state.player.fov = 60.f;
-  state.player.pos = (v2){1.f, 1.f};
+  state.player.pos = (v2){3.f, 4.f};
 
   state.player.delta.x = cos(state.player.angle) * 0.1f;
   state.player.delta.y = sin(state.player.angle) * 0.1f;
