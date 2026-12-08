@@ -25,9 +25,9 @@
 #define YELLOW 0xFF00FFFF
 
 #define degrees(x) ((x) * 180.f / PI)
-#define toRadian(x) ((x) * 0.017)
+#define toRadian(x) ((x) * 0.01745)
 #define distance(x1, y1, x2, y2)                                               \
-  (sqrtf(((x2) - (x1)) * ((x2) - (x1)) + ((y2) - (y1)) * ((y2) - (y1))))
+  (sqrt(((x2) - (x1)) * ((x2) - (x1)) + ((y2) - (y1)) * ((y2) - (y1))))
 
 typedef uint32_t u32;
 typedef uint16_t u16;
@@ -180,10 +180,14 @@ void castRays() {
   SDL_SetRenderDrawColor(state.renderer, 255, 255, 0, 255);
   for (f32 angle = -state.player.fov / 2.f; angle < state.player.fov / 2.f;
        angle++) {
-    ry = (ray){state.player.pos, (v2){0.f, 0.f}, state.player.angle - toRadian(angle)};
-    rx = (ray){state.player.pos, (v2){0.f, 0.f}, state.player.angle - toRadian(angle)};
-    u32 d = 0;
+    f32 aw = state.player.angle - toRadian(angle);
+    if (aw >= 2.f * PI)
+      aw -= 2.f * PI;
+    else if (aw < 0)
+      aw += 2.f * PI;
 
+    ry = (ray){state.player.pos, (v2){0.f, 0.f}, aw};
+    rx = (ray){state.player.pos, (v2){0.f, 0.f}, aw};
     // horizontal
     {
       if (ry.angle < PI)
@@ -205,6 +209,7 @@ void castRays() {
     }
 
     // horizontal
+    u32 d = 0;
     while (d < dof) {
       // debug
       // printf("x: %f\n", ry.pos.x);
