@@ -14,20 +14,24 @@
 #define WINDOW_WIDTH 1280
 #define MAP_WIDTH 8
 #define MAP_HEIGHT 8
+
 #define PI 3.1415926535
+#define PLAYER_RADIUS 10
 
 #define BLACK 0xFF000000
 #define WHITE 0xFFFFFFFF
-#define DARK_GRAY 0xFF333333
 #define RED 0xFF0000FF
 #define GREEN 0xFF00FF00
 #define BLUE 0xFFFF0000
 #define YELLOW 0xFF00FFFF
+#define DARK_GRAY 0xFF333333
 
 #define degrees(x) ((x) * 180.f / PI)
 #define toRadian(x) ((x) * 0.01745)
-#define distance(x1, y1, x2, y2)                                               \
-  (sqrt(((x2) - (x1)) * ((x2) - (x1)) + ((y2) - (y1)) * ((y2) - (y1))))
+
+#define distance(p, q)                                                         \
+  (fabs((sqrt(((q.x) - (p.x)) * ((q.x) - (p.x)) +                              \
+              ((q.y) - (p.y)) * ((q.y) - (p.y))))))
 
 typedef uint32_t u32;
 typedef uint16_t u16;
@@ -59,7 +63,7 @@ struct {
   bool show_map;
 
   // show fps
-  f32 time, old_time;
+  // f32 time, old_time;
 
   struct {
     v2 pos, delta;
@@ -68,7 +72,6 @@ struct {
 } state;
 
 static u32 section_width, section_height;
-static u8 player_size = 20;
 
 // clang-format off
 static u8 map [MAP_WIDTH][MAP_HEIGHT] = {
@@ -85,11 +88,19 @@ static u8 map [MAP_WIDTH][MAP_HEIGHT] = {
 
 int init();
 void cleanup();
-void createTexture();
+void handleMovement(SDL_Event event);
+v2 castRay(f32 angle);
+
 void drawLevelTopDown();
 void drawLevel();
-void handleMovement(SDL_Event event);
-void castRays();
+void drawRays2D();
+
+static inline f32 fixAngle(f32 angle) {
+  angle = fmodf(angle, 2.f * PI);
+  if (angle < 0)
+    angle += 2.f * PI;
+  return angle;
+}
 
 int main() {
   printf("STARTING DOOM STYLE RENDERER\n");
@@ -127,7 +138,9 @@ int main() {
 
     // update screen
     SDL_RenderTexture(state.renderer, state.texture, NULL, &state.screen);
-    castRays();
+    if (state.show_map) {
+      drawRays2D();
+    }
     SDL_RenderPresent(state.renderer);
   }
 
@@ -165,128 +178,115 @@ void drawLevelTopDown() {
     }
 
     // draw player
-    if ((x - screen_pos.x < player_size && x - screen_pos.x >= 0) &&
-        (y - screen_pos.y < player_size && y - screen_pos.y >= 0)) {
+    if ((x - screen_pos.x < PLAYER_RADIUS * 2 && x - screen_pos.x >= 0) &&
+        (y - screen_pos.y < PLAYER_RADIUS * 2 && y - screen_pos.y >= 0)) {
       state.pixels[i] = WHITE;
     }
   }
   SDL_UpdateTexture(state.texture, NULL, state.pixels, WINDOW_WIDTH * 4);
 }
 
-void castRays() {
-  ray rx, ry;
+void drawRays2D() {
+  SDL_SetRenderDrawColor(state.renderer, 255, 255, 0, 255);
+
+  f32 half_angle = state.player.fov / 2.f;
+  for (f32 angle = -half_angle; angle <= half_angle; angle++) {
+    f32 angle_wrapped = state.player.angle - toRadian(angle);
+    if (angle_wrapped < 0)
+      angle_wrapped += 2 * PI;
+    else if (angle_wrapped >= 2 * PI)
+      angle_wrapped -= 2 * PI;
+
+    v2 wall_coords = castRay(angle_wrapped);
+
+    SDL_RenderLine(
+        state.renderer, section_width * state.player.pos.x + PLAYER_RADIUS,
+        section_height * state.player.pos.y + PLAYER_RADIUS,
+        section_width * wall_coords.x, section_height * wall_coords.y);
+  }
+}
+
+v2 castRay(f32 angle) {
+  ray rx = (ray){state.player.pos, (v2){0.f, 0.f}, angle};
+  ray ry = (ray){state.player.pos, (v2){0.f, 0.f}, angle};
   u32 dof = MAP_WIDTH;
 
-  SDL_SetRenderDrawColor(state.renderer, 255, 255, 0, 255);
-  for (f32 angle = -state.player.fov / 2.f; angle < state.player.fov / 2.f;
-       angle++) {
-    f32 aw = state.player.angle - toRadian(angle);
-    if (aw >= 2.f * PI)
-      aw -= 2.f * PI;
-    else if (aw < 0)
-      aw += 2.f * PI;
-
-    ry = (ray){state.player.pos, (v2){0.f, 0.f}, aw};
-    rx = (ray){state.player.pos, (v2){0.f, 0.f}, aw};
-    // horizontal
-    {
-      if (ry.angle < PI)
-        ry.offset.y = floorf(ry.pos.y) + 1 - ry.pos.y;
-      else if (ry.angle > PI)
-        ry.offset.y = floorf(ry.pos.y) - ry.pos.y;
-      ry.offset.x = ry.offset.y / tanf(ry.angle);
-    }
-    // vertical
-    {
-      if (rx.angle > PI / 2.f && rx.angle <= 3.f * PI / 2.f)
-        rx.offset.x = floorf(rx.pos.x) - rx.pos.x;
-      else
-        rx.offset.x = floorf(rx.pos.x) + 1 - rx.pos.x;
-      rx.offset.y = rx.offset.x * tanf(rx.angle);
-
-      // rx.pos.x += rx.offset.x;
-      // rx.pos.y += rx.offset.y;
-    }
-
-    // horizontal
-    u32 d = 0;
-    while (d < dof) {
-      // debug
-      // printf("x: %f\n", ry.pos.x);
-      // printf("y: %f\n", ry.pos.y);
-
-      ry.pos.x += ry.offset.x;
-      ry.pos.y += ry.offset.y;
-
-      // check out of bounds
-      if (ry.pos.x < 0 || ry.pos.x >= MAP_WIDTH || ry.pos.y < 0 ||
-          ry.pos.y >= MAP_HEIGHT)
-        break;
-
-      // check collision
-      // printf("collision check\n");
-      // printf("x: %f\n", ry.pos.x);
-      // printf("y: %f\n", ry.pos.y);
-
-      // horizontal line collisions
-      if ((ry.angle < PI && map[(u32)ry.pos.y][(u32)ry.pos.x] != 0) ||
-          (ry.angle > PI && map[(u32)ry.pos.y - 1][(u32)ry.pos.x])) {
-        break;
-      }
-
-      // ray march
-      if (ry.angle < PI)
-        ry.offset.y = 1;
-      else if (ry.angle > PI)
-        ry.offset.y = -1;
-      ry.offset.x = ry.offset.y / tanf(ry.angle);
-      d++;
-    }
-
-    d = 0;
-    while (d < dof) {
-      // vertical
-      rx.pos.x += rx.offset.x;
-      rx.pos.y += rx.offset.y;
-
-      if (rx.pos.x < 0 || rx.pos.x >= MAP_WIDTH || rx.pos.y < 0 ||
-          rx.pos.y >= MAP_HEIGHT)
-        break;
-
-      // check collision here
-      if (rx.angle > PI / 2.f && rx.angle <= 3 * PI / 2 &&
-          map[(u32)rx.pos.y][(u32)rx.pos.x - 1] != 0) {
-        break;
-      } else if ((rx.angle <= PI / 2.F || rx.angle > 3 * PI / 2) &&
-                 map[(u32)rx.pos.y][(u32)rx.pos.x] != 0) {
-        break;
-      }
-
-      // ray march
-      if (rx.angle > PI / 2.f && rx.angle <= 3.f * PI / 2.f)
-        rx.offset.x = -1;
-      else
-        rx.offset.x = 1;
-      rx.offset.y = rx.offset.x * tanf(rx.angle);
-
-      d++;
-    }
-
-    f32 d1 = fabsf(
-        distance(rx.pos.x, rx.pos.y, state.player.pos.x, state.player.pos.y));
-    f32 d2 = fabsf(
-        distance(ry.pos.x, ry.pos.y, state.player.pos.x, state.player.pos.y));
-
-    if (d1 < d2) {
-      SDL_RenderLine(state.renderer, section_width * state.player.pos.x,
-                     section_height * state.player.pos.y,
-                     section_width * rx.pos.x, section_height * rx.pos.y);
-    } else {
-      SDL_RenderLine(state.renderer, section_width * state.player.pos.x,
-                     section_height * state.player.pos.y,
-                     section_width * ry.pos.x, section_height * ry.pos.y);
-    }
+  // horizontal
+  {
+    if (ry.angle < PI)
+      ry.offset.y = floorf(ry.pos.y) + 1 - ry.pos.y;
+    else if (ry.angle > PI)
+      ry.offset.y = floorf(ry.pos.y) - ry.pos.y;
+    ry.offset.x = ry.offset.y / tanf(ry.angle);
   }
+  // vertical
+  {
+    if (rx.angle > PI / 2.f && rx.angle <= 3.f * PI / 2.f)
+      rx.offset.x = floorf(rx.pos.x) - rx.pos.x;
+    else
+      rx.offset.x = floorf(rx.pos.x) + 1 - rx.pos.x;
+    rx.offset.y = rx.offset.x * tanf(rx.angle);
+  }
+
+  // horizontal
+  u32 d = 0;
+  while (d < dof) {
+    ry.pos.x += ry.offset.x;
+    ry.pos.y += ry.offset.y;
+
+    // check out of bounds
+    if (ry.pos.x < 0 || ry.pos.x >= MAP_WIDTH || ry.pos.y < 0 ||
+        ry.pos.y >= MAP_HEIGHT)
+      break;
+
+    // check collisions
+    if ((ry.angle < PI && map[(u32)ry.pos.y][(u32)ry.pos.x] != 0) ||
+        (ry.angle > PI && map[(u32)ry.pos.y - 1][(u32)ry.pos.x])) {
+      break;
+    }
+
+    // ray march
+    if (ry.angle < PI)
+      ry.offset.y = 1;
+    else if (ry.angle > PI)
+      ry.offset.y = -1;
+    ry.offset.x = ry.offset.y / tanf(ry.angle);
+    d++;
+  }
+
+  // vertical
+  d = 0;
+  while (d < dof) {
+    rx.pos.x += rx.offset.x;
+    rx.pos.y += rx.offset.y;
+
+    if (rx.pos.x < 0 || rx.pos.x >= MAP_WIDTH || rx.pos.y < 0 ||
+        rx.pos.y >= MAP_HEIGHT)
+      break;
+
+    // check collision here
+    if (rx.angle > PI / 2.f && rx.angle <= 3 * PI / 2 &&
+        map[(u32)rx.pos.y][(u32)rx.pos.x - 1] != 0) {
+      break;
+    } else if ((rx.angle <= PI / 2.F || rx.angle > 3 * PI / 2) &&
+               map[(u32)rx.pos.y][(u32)rx.pos.x] != 0) {
+      break;
+    }
+
+    // ray march
+    if (rx.angle > PI / 2.f && rx.angle <= 3.f * PI / 2.f)
+      rx.offset.x = -1;
+    else
+      rx.offset.x = 1;
+    rx.offset.y = rx.offset.x * tanf(rx.angle);
+
+    d++;
+  }
+
+  f32 d1 = distance(rx.pos, state.player.pos);
+  f32 d2 = distance(ry.pos, state.player.pos);
+
+  return d1 < d2 ? rx.pos : ry.pos;
 }
 
 void handleMovement(SDL_Event event) {
@@ -295,17 +295,19 @@ void handleMovement(SDL_Event event) {
 
   SDL_Keycode key = event.key.key;
   if (key == SDLK_W || key == SDLK_UP) {
-    // state.player.pos.y -= state.player.player_speed;
-    state.player.pos.x += state.player.delta.x;
-    state.player.pos.y += state.player.delta.y;
+    if (distance(castRay(state.player.angle), state.player.pos) > 0.1) {
+      state.player.pos.x += state.player.delta.x;
+      state.player.pos.y += state.player.delta.y;
+    }
   }
   if (key == SDLK_S || key == SDLK_DOWN) {
-    // state.player.pos.y += state.player.player_speed;
-    state.player.pos.x -= state.player.delta.x;
-    state.player.pos.y -= state.player.delta.y;
+    f32 angle = fixAngle(state.player.angle + PI);
+    if (distance(castRay(angle), state.player.pos) > 0.1) {
+      state.player.pos.x -= state.player.delta.x;
+      state.player.pos.y -= state.player.delta.y;
+    }
   }
   if (key == SDLK_A || key == SDLK_LEFT) {
-    // state.pos.x -= state.player_speed;
     state.player.angle -= 0.1f;
     if (state.player.angle < 0) {
       state.player.angle += 2 * PI;
@@ -314,7 +316,6 @@ void handleMovement(SDL_Event event) {
     state.player.delta.y = sin(state.player.angle) * 0.05;
   }
   if (key == SDLK_D || key == SDLK_RIGHT) {
-    // state.pos.x += state.player_speed;
     state.player.angle += 0.1f;
     if (state.player.angle > 2 * PI) {
       state.player.angle -= 2 * PI;
@@ -322,24 +323,6 @@ void handleMovement(SDL_Event event) {
     state.player.delta.x = cos(state.player.angle) * 0.05;
     state.player.delta.y = sin(state.player.angle) * 0.05;
   }
-}
-
-void createTexture() {
-  const u32 cells_width = 80;
-  for (u32 i = 0; i < WINDOW_WIDTH * WINDOW_HEIGHT; i++) {
-    u32 x = i % WINDOW_WIDTH;
-    u32 y = i / WINDOW_WIDTH;
-
-    if (((x / cells_width) % 2 == 0 && (y / cells_width) % 2 == 0) ||
-        ((x / cells_width) % 2 == 1 && (y / cells_width) % 2 == 1)) {
-      // dark
-      state.pixels[i] = 0xFF72d713;
-    } else {
-      // light
-      state.pixels[i] = 0xFF5BB065;
-    }
-  }
-  SDL_UpdateTexture(state.texture, NULL, state.pixels, WINDOW_WIDTH * 4);
 }
 
 int init() {
