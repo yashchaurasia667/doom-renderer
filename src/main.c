@@ -25,6 +25,7 @@
 #define YELLOW 0xFF00FFFF
 
 #define degrees(x) ((x) * 180.f / PI)
+#define toRadian(x) ((x) * 0.017)
 #define distance(x1, y1, x2, y2)                                               \
   (sqrtf(((x2) - (x1)) * ((x2) - (x1)) + ((y2) - (y1)) * ((y2) - (y1))))
 
@@ -72,12 +73,12 @@ static u8 player_size = 20;
 // clang-format off
 static u8 map [MAP_WIDTH][MAP_HEIGHT] = {
   {1, 1, 1, 1, 1, 1, 1, 1},
-  {1, 0, 3, 0, 0, 0, 0, 1},
-  {1, 1, 1, 1, 1, 1, 0, 1},
-  {1, 1, 2, 2, 2, 1, 0, 1},
-  {1, 1, 2, 0, 2, 1, 0, 1},
-  {1, 1, 2, 2, 2, 1, 0, 1},
-  {1, 1, 1, 1, 1, 1, 0, 1},
+  {1, 0, 3, 0, 2, 0, 0, 1},
+  {1, 0, 3, 0, 2, 2, 0, 1},
+  {1, 0, 0, 0, 0, 0, 0, 1},
+  {1, 0, 0, 0, 3, 0, 0, 1},
+  {1, 0, 0, 0, 0, 0, 0, 1},
+  {1, 0, 0, 0, 0, 0, 0, 1},
   {1, 1, 1, 1, 1, 1, 1, 1},
 };
 // clang-format on
@@ -177,9 +178,10 @@ void castRays() {
   u32 dof = MAP_WIDTH;
 
   SDL_SetRenderDrawColor(state.renderer, 255, 255, 0, 255);
-  for (u32 i = 0; i < 1; i++) {
-    ry = (ray){state.player.pos, (v2){0.f, 0.f}, state.player.angle};
-    rx = (ray){state.player.pos, (v2){0.f, 0.f}, state.player.angle};
+  for (f32 angle = -state.player.fov / 2.f; angle < state.player.fov / 2.f;
+       angle++) {
+    ry = (ray){state.player.pos, (v2){0.f, 0.f}, state.player.angle - toRadian(angle)};
+    rx = (ray){state.player.pos, (v2){0.f, 0.f}, state.player.angle - toRadian(angle)};
     u32 d = 0;
 
     // horizontal
