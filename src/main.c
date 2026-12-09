@@ -1,4 +1,5 @@
 #include <math.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 
@@ -15,6 +16,7 @@
 #define MAP_WIDTH 8
 #define MAP_HEIGHT 8
 
+#define DISABLE_FISHEYE true
 #define PI 3.1415926535
 #define PLAYER_RADIUS 10
 
@@ -48,7 +50,7 @@ typedef struct v2i_s {
   i32 x, y;
 } v2i;
 typedef struct ray_s {
-  v2 pos, offset;
+  v2 pos, offset, wall_coords;
   f32 angle;
 } ray;
 
@@ -72,16 +74,17 @@ struct {
 } state;
 
 static u32 section_width, section_height;
+static u32 colors[] = {BLACK, RED, GREEN, BLUE};
 
 // clang-format off
 static u8 map [MAP_WIDTH][MAP_HEIGHT] = {
   {1, 1, 1, 1, 1, 1, 1, 1},
-  {1, 0, 3, 0, 2, 0, 0, 1},
+  {1, 0, 2, 0, 2, 0, 0, 1},
   {1, 0, 3, 0, 2, 2, 0, 1},
   {1, 0, 0, 0, 0, 0, 0, 1},
-  {1, 0, 0, 0, 3, 0, 0, 1},
-  {1, 0, 0, 0, 0, 0, 0, 1},
-  {1, 0, 0, 0, 0, 0, 0, 1},
+  {1, 0, 3, 0, 0, 2, 0, 1},
+  {1, 3, 0, 0, 0, 2, 0, 1},
+  {1, 0, 0, 0, 0, 2, 0, 1},
   {1, 1, 1, 1, 1, 1, 1, 1},
 };
 // clang-format on
@@ -89,7 +92,7 @@ static u8 map [MAP_WIDTH][MAP_HEIGHT] = {
 int init();
 void cleanup();
 void handleMovement(SDL_Event event);
-v2 castRay(f32 angle);
+ray castRay(f32 angle);
 
 void drawLevelTopDown();
 void drawLevel();
@@ -116,10 +119,9 @@ int main() {
       if (event.type == SDL_EVENT_KEY_DOWN) {
         if (event.key.key == SDLK_M) {
           state.show_map = !state.show_map;
+        } else if (event.key.key == SDLK_Q) {
+          state.done = true;
         }
-        // if (event.key.key == SDLK_SPACE) {
-        //   castRays();
-        // }
       }
       if (event.type == SDL_EVENT_QUIT) {
         state.done = true;
@@ -150,6 +152,33 @@ int main() {
 
 void drawLevel() {
   SDL_memset4(state.pixels, BLACK, WINDOW_WIDTH * WINDOW_HEIGHT);
+  f32 angle_step = state.player.fov / WINDOW_WIDTH;
+  for (u32 col = 0; col < WINDOW_WIDTH; col++) {
+    f32 ray_angle = fixAngle(state.player.angle - state.player.fov * 0.5f +
+                             col * angle_step);
+    ray r = castRay(ray_angle);
+    f32 dist = distance(r.pos, state.player.pos);
+    f32 perp_dist = dist * cosf(ray_angle - state.player.angle);
+
+    f32 wall_height = WINDOW_HEIGHT / perp_dist;
+    if (!DISABLE_FISHEYE) {
+      wall_height = WINDOW_HEIGHT / dist;
+    }
+
+    i32 draw_start = (WINDOW_HEIGHT / 2) - (wall_height / 2);
+    i32 draw_end = (WINDOW_HEIGHT / 2) + (wall_height / 2);
+
+    if (draw_start < 0)
+      draw_start = 0;
+    if (draw_end >= WINDOW_HEIGHT)
+      draw_end = WINDOW_HEIGHT - 1;
+
+    // draw walls
+    for (i32 row = draw_start; row <= draw_end; row++)
+      state.pixels[row * WINDOW_WIDTH + col] =
+          colors[map[(u32)r.wall_coords.y][(u32)r.wall_coords.x]];
+  }
+
   SDL_UpdateTexture(state.texture, NULL, state.pixels, WINDOW_WIDTH * 4);
 }
 
@@ -166,15 +195,9 @@ void drawLevelTopDown() {
     u32 mx = x / section_width;
     u32 my = y / section_height;
 
-    u32 color = map[my][mx];
-    if (color == 0 || x % section_width == 0 || y % section_height == 0) {
+    state.pixels[i] = colors[map[my][mx]];
+    if (x % section_width == 0 || y % section_height == 0) {
       state.pixels[i] = BLACK;
-    } else if (color == 1) {
-      state.pixels[i] = RED;
-    } else if (color == 2) {
-      state.pixels[i] = GREEN;
-    } else if (color == 3) {
-      state.pixels[i] = BLUE;
     }
 
     // draw player
@@ -190,14 +213,14 @@ void drawRays2D() {
   SDL_SetRenderDrawColor(state.renderer, 255, 255, 0, 255);
 
   f32 half_angle = state.player.fov / 2.f;
-  for (f32 angle = -half_angle; angle <= half_angle; angle++) {
-    f32 angle_wrapped = state.player.angle - toRadian(angle);
+  for (f32 angle = -half_angle; angle <= half_angle; angle += 0.01745) {
+    f32 angle_wrapped = state.player.angle - angle;
     if (angle_wrapped < 0)
       angle_wrapped += 2 * PI;
     else if (angle_wrapped >= 2 * PI)
       angle_wrapped -= 2 * PI;
 
-    v2 wall_coords = castRay(angle_wrapped);
+    v2 wall_coords = castRay(angle_wrapped).pos;
 
     SDL_RenderLine(
         state.renderer, section_width * state.player.pos.x + PLAYER_RADIUS,
@@ -206,9 +229,9 @@ void drawRays2D() {
   }
 }
 
-v2 castRay(f32 angle) {
-  ray rx = (ray){state.player.pos, (v2){0.f, 0.f}, angle};
-  ray ry = (ray){state.player.pos, (v2){0.f, 0.f}, angle};
+ray castRay(f32 angle) {
+  ray rx = (ray){state.player.pos, (v2){0.f, 0.f}, (v2){0.f, 0.f}, angle};
+  ray ry = (ray){state.player.pos, (v2){0.f, 0.f}, (v2){0.f, 0.f}, angle};
   u32 dof = MAP_WIDTH;
 
   // horizontal
@@ -240,8 +263,11 @@ v2 castRay(f32 angle) {
       break;
 
     // check collisions
-    if ((ry.angle < PI && map[(u32)ry.pos.y][(u32)ry.pos.x] != 0) ||
-        (ry.angle > PI && map[(u32)ry.pos.y - 1][(u32)ry.pos.x])) {
+    if (ry.angle < PI && map[(u32)ry.pos.y][(u32)ry.pos.x] != 0) {
+      ry.wall_coords = (v2){ry.pos.x, ry.pos.y};
+      break;
+    } else if (ry.angle > PI && map[(u32)ry.pos.y - 1][(u32)ry.pos.x]) {
+      ry.wall_coords = (v2){ry.pos.x, ry.pos.y - 1};
       break;
     }
 
@@ -267,9 +293,11 @@ v2 castRay(f32 angle) {
     // check collision here
     if (rx.angle > PI / 2.f && rx.angle <= 3 * PI / 2 &&
         map[(u32)rx.pos.y][(u32)rx.pos.x - 1] != 0) {
+      rx.wall_coords = (v2){rx.pos.x - 1, rx.pos.y};
       break;
     } else if ((rx.angle <= PI / 2.F || rx.angle > 3 * PI / 2) &&
                map[(u32)rx.pos.y][(u32)rx.pos.x] != 0) {
+      rx.wall_coords = (v2){rx.pos.x, rx.pos.y};
       break;
     }
 
@@ -286,7 +314,7 @@ v2 castRay(f32 angle) {
   f32 d1 = distance(rx.pos, state.player.pos);
   f32 d2 = distance(ry.pos, state.player.pos);
 
-  return d1 < d2 ? rx.pos : ry.pos;
+  return d1 < d2 ? rx : ry;
 }
 
 void handleMovement(SDL_Event event) {
@@ -295,14 +323,14 @@ void handleMovement(SDL_Event event) {
 
   SDL_Keycode key = event.key.key;
   if (key == SDLK_W || key == SDLK_UP) {
-    if (distance(castRay(state.player.angle), state.player.pos) > 0.1) {
+    if (distance(castRay(state.player.angle).pos, state.player.pos) > 0.1) {
       state.player.pos.x += state.player.delta.x;
       state.player.pos.y += state.player.delta.y;
     }
   }
   if (key == SDLK_S || key == SDLK_DOWN) {
     f32 angle = fixAngle(state.player.angle + PI);
-    if (distance(castRay(angle), state.player.pos) > 0.1) {
+    if (distance(castRay(angle).pos, state.player.pos) > 0.1) {
       state.player.pos.x -= state.player.delta.x;
       state.player.pos.y -= state.player.delta.y;
     }
@@ -348,7 +376,7 @@ int init() {
   SDL_UpdateTexture(state.texture, NULL, state.pixels, WINDOW_WIDTH * 4);
 
   state.player.angle = 0.f;
-  state.player.fov = 60.f;
+  state.player.fov = toRadian(60.f);
   state.player.pos = (v2){3.f, 4.f};
 
   state.player.delta.x = cos(state.player.angle) * 0.1f;
