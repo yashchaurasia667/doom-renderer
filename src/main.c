@@ -16,9 +16,10 @@
 #define MAP_WIDTH 8
 #define MAP_HEIGHT 8
 
-#define DISABLE_FISHEYE true
+#define DISABLE_FISHEYE false
 #define PI 3.1415926535
 #define PLAYER_RADIUS 10
+#define POV 60
 
 #define BLACK 0xFF000000
 #define WHITE 0xFFFFFFFF
@@ -51,6 +52,7 @@ typedef struct v2i_s {
 } v2i;
 typedef struct ray_s {
   v2 pos, offset, wall_coords;
+  bool darken;
   f32 angle;
 } ray;
 
@@ -103,6 +105,16 @@ static inline f32 fixAngle(f32 angle) {
   if (angle < 0)
     angle += 2.f * PI;
   return angle;
+}
+static inline u32 shade(u32 color, f32 factor) {
+  u8 a = (color >> 24) & 0xFF;
+  u8 b = (color >> 16) & 0xFF;
+  u8 g = (color >> 8) & 0xFF;
+  u8 r = color & 0xFF;
+  r = (u8)(r * factor);
+  g = (u8)(g * factor);
+  b = (u8)(b * factor);
+  return (a << 24) | (b << 16) | (g << 8) | r;
 }
 
 int main() {
@@ -174,9 +186,11 @@ void drawLevel() {
       draw_end = WINDOW_HEIGHT - 1;
 
     // draw walls
-    for (i32 row = draw_start; row <= draw_end; row++)
+    u32 wall_color = colors[map[(u32)r.wall_coords.y][(u32)r.wall_coords.x]];
+    for (i32 row = draw_start; row <= draw_end; row++) {
       state.pixels[row * WINDOW_WIDTH + col] =
-          colors[map[(u32)r.wall_coords.y][(u32)r.wall_coords.x]];
+          r.darken ? shade(wall_color, 0.7f) : wall_color;
+    }
   }
 
   SDL_UpdateTexture(state.texture, NULL, state.pixels, WINDOW_WIDTH * 4);
@@ -230,8 +244,10 @@ void drawRays2D() {
 }
 
 ray castRay(f32 angle) {
-  ray rx = (ray){state.player.pos, (v2){0.f, 0.f}, (v2){0.f, 0.f}, angle};
-  ray ry = (ray){state.player.pos, (v2){0.f, 0.f}, (v2){0.f, 0.f}, angle};
+  ray rx =
+      (ray){state.player.pos, (v2){0.f, 0.f}, (v2){0.f, 0.f}, false, angle};
+  ray ry =
+      (ray){state.player.pos, (v2){0.f, 0.f}, (v2){0.f, 0.f}, false, angle};
   u32 dof = MAP_WIDTH;
 
   // horizontal
@@ -268,6 +284,7 @@ ray castRay(f32 angle) {
       break;
     } else if (ry.angle > PI && map[(u32)ry.pos.y - 1][(u32)ry.pos.x]) {
       ry.wall_coords = (v2){ry.pos.x, ry.pos.y - 1};
+      ry.darken = true;
       break;
     }
 
@@ -294,6 +311,7 @@ ray castRay(f32 angle) {
     if (rx.angle > PI / 2.f && rx.angle <= 3 * PI / 2 &&
         map[(u32)rx.pos.y][(u32)rx.pos.x - 1] != 0) {
       rx.wall_coords = (v2){rx.pos.x - 1, rx.pos.y};
+      rx.darken = true;
       break;
     } else if ((rx.angle <= PI / 2.F || rx.angle > 3 * PI / 2) &&
                map[(u32)rx.pos.y][(u32)rx.pos.x] != 0) {
@@ -376,7 +394,7 @@ int init() {
   SDL_UpdateTexture(state.texture, NULL, state.pixels, WINDOW_WIDTH * 4);
 
   state.player.angle = 0.f;
-  state.player.fov = toRadian(60.f);
+  state.player.fov = toRadian(POV);
   state.player.pos = (v2){3.f, 4.f};
 
   state.player.delta.x = cos(state.player.angle) * 0.1f;
